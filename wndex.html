@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Çift El Takibi Çizim</title>
+<style>
+body{ margin:0; overflow:hidden; background:#111; }
+canvas{ position:absolute; top:0; left:0; }
+</style>
+</head>
+<body>
+<video id="video" autoplay playsinline style="display:none"></video>
+<canvas id="canvas"></canvas>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+
+<script>
+const video = document.getElementById("video");
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d");
+
+canvas.width = window.innerWidth;
+canvas.height = window.innerHeight;
+
+let lastPositions = []; // Her el için son koordinatlar
+let smoothPositions = []; // Her el için smooth edilmiş koordinatlar
+const smoothing = 0.7;
+const threshold = 3;
+
+async function startCamera(){
+    const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+    video.srcObject = stream;
+    startHandTracking();
+}
+
+function startHandTracking(){
+    const hands = new Hands({ locateFile: (file) => {
+        return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+    }});
+
+    hands.setOptions({
+        maxNumHands: 2, 
+        modelComplexity: 1,
+        minDetectionConfidence: 0.8,
+        minTrackingConfidence: 0.8
+    });
+
+    hands.onResults(results => {
+        ctx.clearRect(0,0,canvas.width,canvas.height);
+
+        // Döngü: Tespit edilen her el için
+        results.multiHandLandmarks.forEach((landmarks, index) => {
+            drawConnectors(ctx, landmarks, HAND_CONNECTIONS, { color: "lime", lineWidth: 3 });
+            drawLandmarks(ctx, landmarks, { color: "red", lineWidth: 1 });
+
+            const finger = landmarks[8]; // Baş parmak ucu
+            let x = finger.x * canvas.width;
+            let y = finger.y * canvas.height;
+
+            // Eğer el daha önce yoksa başlangıç değerleri ata
+            if(!smoothPositions[index]){
+                smoothPositions[index] = {x: x, y: y};
+                lastPositions[index] = {x: x, y: y};
+            }
+
+            // Smooth işlemi
+            smoothPositions[index].x = smoothPositions[index].x * smoothing + x * (1 - smoothing);
+            smoothPositions[index].y = smoothPositions[index].y * smoothing + y * (1 - smoothing);
+
+            const dx = smoothPositions[index].x - lastPositions[index].x;
+            const dy = smoothPositions[index].y - lastPositions[index].y;
+
+            if(Math.sqrt(dx*dx + dy*dy) > threshold){
+                ctx.strokeStyle = "yellow";
+                ctx.lineWidth = 5;
+                ctx.beginPath();
+                ctx.moveTo(lastPositions[index].x, lastPositions[index].y);
+                ctx.lineTo(smoothPositions[index].x, smoothPositions[index].y);
+                ctx.stroke();
+            }
+
+            lastPositions[index].x = smoothPositions[index].x;
+            lastPositions[index].y = smoothPositions[index].y;
+        });
+
+        // Eğer eller tespit edilmezse resetle
+        if(results.multiHandLandmarks.length === 0){
+            lastPositions = [];
+            smoothPositions = [];
+        }
+    });
+
+    const camera = new Camera(video, {
+        onFrame: async () => { await hands.send({ image: video }); },
+        width: 640,
+        height: 480
+    });
+    camera.start();
+}
+
+startCamera();
+</script>
+</body>
+</html>
